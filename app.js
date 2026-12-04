@@ -98,7 +98,10 @@
         hint.textContent = 'مفيش مفتاح Google متسجل، فالسكربت ده محلي. سجّله من ⚙ الأول وبعدين اضغط ألّف السكربت تاني.';
         hint.classList.add('err');
       } else {
-        hint.textContent = 'جوجل مرجعتش سكربت: ' + (res.error || 'سبب غير معروف') + ' — ده سكربت محلي مؤقت. جرّب اختبر المفتاح من ⚙.';
+        const rows = (res.attempts || []).map(a => `${a.model} → ${a.error}`);
+        hint.innerHTML = 'جوجل مرجعتش سكربت. ده ردّها على كل موديل جربته:<br>' +
+          (rows.length ? rows.map(escapeHtml).join('<br>') : escapeHtml(res.error || 'سبب غير معروف')) +
+          '<br>السكربت اللي تحت محلي مؤقت.';
         hint.classList.add('err');
       }
       $('step2').scrollIntoView({ behavior: 'smooth', block: 'start' });
