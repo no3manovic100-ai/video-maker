@@ -101,7 +101,7 @@ const Providers = (() => {
 
   async function discover(apiKey, force) {
     if (!force && discovered.text && Date.now() - discovered.at < 30 * 60 * 1000) return discovered;
-    const r = await timedFetch(`${BASE}/models?key=${encodeURIComponent(apiKey)}&pageSize=1000`, {}, 20000);
+    const r = await timedFetch(`${BASE}/models?key=${encodeURIComponent(apiKey)}&pageSize=1000`, {}, 12000);
     if (!r.ok) throw new Error(errText(r.status, await r.text()));
     const j = await r.json();
     const models = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent'));
@@ -119,12 +119,12 @@ const Providers = (() => {
     return discovered;
   }
 
-  async function callGemini(model, body, apiKey) {
+  async function callGemini(model, body, apiKey, ms) {
     const r = await timedFetch(`${BASE}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body)
-    }, 90000);
+    }, ms || 25000);
     if (!r.ok) throw new Error(errText(r.status, await r.text()));
     return r.json();
   }
@@ -136,12 +136,18 @@ const Providers = (() => {
 
   /* ---------- السكربت ---------- */
 
-  async function genScript({ idea, type, style, audience, seconds, apiKey }) {
+  async function genScript({ idea, type, style, audience, seconds, apiKey, onProgress }) {
     const attempts = [];
+    const t0 = Date.now();
+    const DEADLINE = 35000;
+    const MODEL_TIMEOUT = 15000;
+    const notify = (o) => { try { if (onProgress) onProgress(o); } catch (e) {} };
+
     if (!apiKey) return { text: localScript(idea, type), local: true, error: 'مفيش مفتاح متسجل', attempts };
 
     let found = [];
     try {
+      notify({ stage: 'list' });
       const d = await discover(apiKey);
       found = (d.textList && d.textList.length ? d.textList : (d.text ? [d.text] : []));
     } catch (e) {
@@ -149,13 +155,20 @@ const Providers = (() => {
       if (e.network) return { text: localScript(idea, type), local: true, error: e.message, attempts };
     }
 
-    const list = [...new Set([...found, ...TEXT_FALLBACKS])];
+    const list = [...new Set([...found, ...TEXT_FALLBACKS])].slice(0, 6);
     const prompt = `${buildBrief({ type, style, audience, seconds })}\n\nالفكرة: ${idea}`;
-    for (const model of list) {
+    for (let i = 0; i < list.length; i++) {
+      const model = list[i];
+      const remaining = DEADLINE - (Date.now() - t0);
+      if (remaining < 3000) {
+        attempts.push({ model: '—', error: 'خلص الوقت المسموح للتجربة' });
+        break;
+      }
+      notify({ stage: 'model', model, index: i + 1, total: list.length });
       try {
         const j = await callGemini(model, {
           contents: [{ role: 'user', parts: [{ text: prompt }] }]
-        }, apiKey);
+        }, apiKey, Math.min(MODEL_TIMEOUT, remaining));
         const text = textFrom(j);
         if (!text) throw new Error('رد فاضي');
         return { text, local: false, model, attempts };
