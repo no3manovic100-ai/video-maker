@@ -292,7 +292,7 @@
       $('resultWrap').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
       toast(e.message || 'فشل تصنيع الفيديو');
-      $('progressText').textContent = 'حصلت مشكلة. جرّب جودة 720.';
+      $('progressText').textContent = 'حصلت مشكلة: ' + (e.message || 'حاول تاني');
     } finally {
       setBusy(btn, false);
     }
