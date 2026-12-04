@@ -3,11 +3,11 @@ const Providers = (() => {
   const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
   // احتياطي لو اكتشاف الموديلات فشل
-  const TEXT_FALLBACKS = ['gemini-3.8-flash', 'gemini-3.1-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const TEXT_FALLBACKS = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
   const TTS_FALLBACKS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
   const IMAGE_FALLBACKS = ['gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
 
-  const discovered = { text: null, tts: null, image: null, names: [], at: 0 };
+  const discovered = { text: null, tts: null, image: null, names: [], textList: [], at: 0 };
 
   const TYPES = {
     info: {
@@ -80,8 +80,9 @@ const Providers = (() => {
 
   function errText(status, body) {
     let msg = '';
-    try { msg = JSON.parse(body)?.error?.message || ''; } catch (e) { msg = String(body || '').slice(0, 200); }
-    return `Google رجّع خطأ ${status}${msg ? ': ' + msg : ''}`;
+    try { msg = JSON.parse(body)?.error?.message || ''; } catch (e) { msg = String(body || '').slice(0, 160); }
+    msg = String(msg || '').replace(/\s+/g, ' ').trim().slice(0, 150);
+    return `${status}${msg ? ': ' + msg : ''}`;
   }
 
   /* ---------- اكتشاف الموديلات المتاحة للمفتاح ---------- */
@@ -112,6 +113,7 @@ const Providers = (() => {
     discovered.text = texts[0] || null;
     discovered.tts = tts;
     discovered.image = imgs[0] || null;
+    discovered.textList = texts.slice(0, 8);
     discovered.names = names;
     discovered.at = Date.now();
     return discovered;
@@ -135,34 +137,37 @@ const Providers = (() => {
   /* ---------- السكربت ---------- */
 
   async function genScript({ idea, type, style, audience, seconds, apiKey }) {
-    if (!apiKey) return { text: localScript(idea, type), local: true, error: 'مفيش مفتاح متسجل' };
+    const attempts = [];
+    if (!apiKey) return { text: localScript(idea, type), local: true, error: 'مفيش مفتاح متسجل', attempts };
 
-    let models = TEXT_FALLBACKS.slice();
-    let lastErr = null;
+    let found = [];
     try {
       const d = await discover(apiKey);
-      if (d.text) models.unshift(d.text);
+      found = (d.textList && d.textList.length ? d.textList : (d.text ? [d.text] : []));
     } catch (e) {
-      lastErr = e;
-      if (e.network) return { text: localScript(idea, type), local: true, error: e.message };
+      attempts.push({ model: 'قائمة الموديلات', error: e.message });
+      if (e.network) return { text: localScript(idea, type), local: true, error: e.message, attempts };
     }
 
+    const list = [...new Set([...found, ...TEXT_FALLBACKS])];
     const prompt = `${buildBrief({ type, style, audience, seconds })}\n\nالفكرة: ${idea}`;
-    for (const model of [...new Set(models)]) {
+    for (const model of list) {
       try {
         const j = await callGemini(model, {
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.9 }
+          contents: [{ role: 'user', parts: [{ text: prompt }] }]
         }, apiKey);
         const text = textFrom(j);
-        if (!text) throw new Error('رد فاضي من الموديل ' + model);
-        return { text, local: false, model };
-      } catch (e) { lastErr = e; }
+        if (!text) throw new Error('رد فاضي');
+        return { text, local: false, model, attempts };
+      } catch (e) {
+        attempts.push({ model, error: e.message });
+      }
     }
     return {
       text: localScript(idea, type),
       local: true,
-      error: lastErr ? lastErr.message : 'مفيش موديل رد'
+      error: attempts.length ? attempts[attempts.length - 1].error : 'مفيش موديل رد',
+      attempts
     };
   }
 
@@ -339,8 +344,7 @@ const Providers = (() => {
     };
     try {
       const j = await callGemini(d.text || TEXT_FALLBACKS[0], {
-        contents: [{ role: 'user', parts: [{ text: 'اكتب كلمة واحدة: تمام' }] }],
-        generationConfig: { temperature: 0 }
+        contents: [{ role: 'user', parts: [{ text: 'اكتب كلمة واحدة: تمام' }] }]
       }, apiKey);
       out.gen = { ok: true, sample: (textFrom(j) || '').slice(0, 20) };
     } catch (e) {
