@@ -281,8 +281,8 @@ const Engine = (() => {
     return times;
   }
 
-  function pickMime() {
-    const list = [
+  function mimeCandidates() {
+    return [
       'video/mp4;codecs=avc1,mp4a.40.2',
       'video/mp4;codecs=avc1',
       'video/mp4',
@@ -290,10 +290,35 @@ const Engine = (() => {
       'video/webm;codecs=vp8,opus',
       'video/webm'
     ];
-    for (const m of list) {
+  }
+
+  function pickMime() {
+    for (const m of mimeCandidates()) {
       if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
     }
     return '';
+  }
+
+  // بعض المتصفحات بتقول إن النوع مدعوم وبعدين ترفض إنشاء المسجل، فبنجرب واحد واحد
+  function makeRecorder(stream, width) {
+    const opts = {
+      videoBitsPerSecond: width >= 1080 ? 6000000 : 3500000,
+      audioBitsPerSecond: 128000
+    };
+    let lastErr = null;
+    for (const m of mimeCandidates()) {
+      if (window.MediaRecorder && !MediaRecorder.isTypeSupported(m)) continue;
+      try {
+        const rec = new MediaRecorder(stream, Object.assign({ mimeType: m }, opts));
+        return { rec, mime: m };
+      } catch (e) { lastErr = e; }
+    }
+    try {
+      const rec = new MediaRecorder(stream, opts);
+      return { rec, mime: rec.mimeType || 'video/webm' };
+    } catch (e) {
+      throw new Error('المتصفح ده مش قادر يسجل فيديو (' + (lastErr ? lastErr.message : e.message) + ')');
+    }
   }
 
   async function loadImages(scenes) {
@@ -339,12 +364,9 @@ const Engine = (() => {
 
     const stream = canvas.captureStream(fps);
     if (audioBuffer) dest.stream.getAudioTracks().forEach(tr => stream.addTrack(tr));
-    const mime = pickMime();
-    const rec = new MediaRecorder(stream, {
-      mimeType: mime || undefined,
-      videoBitsPerSecond: width >= 1080 ? 6000000 : 3500000,
-      audioBitsPerSecond: 128000
-    });
+    const made = makeRecorder(stream, width);
+    const rec = made.rec;
+    const mime = made.mime;
     const chunks = [];
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     const finished = new Promise(resolve => { rec.onstop = () => resolve(); });
