@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
 
   const state = {
-    type: 'fact',
+    type: 'info',
     script: '',
     audioBlob: null,
     audioBuffer: null,
@@ -78,14 +78,29 @@
     const btn = $('btnGenScript');
     setBusy(btn, true, 'بيكتب…');
     try {
-      const res = await Providers.genScript({ idea, type: state.type, apiKey: state.apiKey });
+      const res = await Providers.genScript({
+        idea,
+        type: state.type,
+        style: $('styleInput').value,
+        audience: $('audienceInput').value,
+        seconds: $('secondsInput').value,
+        apiKey: state.apiKey
+      });
       $('script').value = res.text;
       state.script = res.text;
       updateStats(); refreshScenes();
       unlock('step2'); unlock('step3'); unlock('step4'); unlock('step5');
-      $('scriptHint').textContent = res.local
-        ? ('ده سكربت مبدئي — عدّله زي ما تحب.' + (res.error ? ' (Google: ' + res.error + ')' : ''))
-        : `السكربت اتكتب بـ ${res.model}.`;
+      const hint = $('scriptHint');
+      if (!res.local) {
+        hint.textContent = `السكربت اتكتب بـ ${res.model}.`;
+        hint.classList.remove('err');
+      } else if (!state.apiKey) {
+        hint.textContent = 'مفيش مفتاح Google متسجل، فالسكربت ده محلي. سجّله من ⚙ الأول وبعدين اضغط ألّف السكربت تاني.';
+        hint.classList.add('err');
+      } else {
+        hint.textContent = 'جوجل مرجعتش سكربت: ' + (res.error || 'سبب غير معروف') + ' — ده سكربت محلي مؤقت. جرّب اختبر المفتاح من ⚙.';
+        hint.classList.add('err');
+      }
       $('step2').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
       toast(err.message || 'حصلت مشكلة');
@@ -319,6 +334,13 @@
   $('btnSaveKey').addEventListener('click', () => {
     applyKey($('apiKeyInput').value);
     $('settingsModal').classList.add('hidden');
+    const hint = $('scriptHint');
+    if (state.apiKey) {
+      hint.textContent = 'المفتاح اتسجل — اضغط "ألّف السكربت" تاني عشان يكتبه جوجل.';
+      hint.classList.remove('err');
+    } else {
+      hint.textContent = '';
+    }
     toast(state.apiKey ? 'المفتاح اتحفظ على الجهاز ده' : 'شغال بدون مفتاح');
   });
 
@@ -328,8 +350,10 @@
     $('keyStatus').textContent = 'بيفحص…';
     try {
       const r = await Providers.testKey(k);
-      $('keyStatus').textContent =
-        `المفتاح شغال (${r.count} موديل). سكربت: ${r.text || 'مش متاح'} — صوت: ${r.tts || 'مش متاح'} — صور: ${r.image || 'مش متاح'}`;
+      const g = r.gen || {};
+      $('keyStatus').textContent = g.ok
+        ? `المفتاح شغال (${r.count} موديل) والكتابة شغالة بـ ${r.text}. صوت: ${r.tts || 'مش متاح'} — صور: ${r.image || 'مش متاح'}`
+        : `المفتاح مقروء (${r.count} موديل) بس الكتابة مش شغالة: ${g.error || 'سبب غير معروف'}`;
     } catch (e) {
       $('keyStatus').textContent = e.message || 'المفتاح مش شغال';
     }
