@@ -3,50 +3,61 @@ const Providers = (() => {
   const BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
   // احتياطي لو اكتشاف الموديلات فشل
-  const TEXT_FALLBACKS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  const TEXT_FALLBACKS = ['gemini-3.8-flash', 'gemini-3.1-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
   const TTS_FALLBACKS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
   const IMAGE_FALLBACKS = ['gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
 
   const discovered = { text: null, tts: null, image: null, names: [], at: 0 };
 
   const TYPES = {
-    fact: {
-      label: 'معلومة في دقيقة',
-      brief: `اكتب سكربت فيديو "معلومة في دقيقة".
-القواعد:
-- معلومة واحدة بس، صحيحة ومثيرة.
-- اللهجة المصرية البسيطة، جمل قصيرة سهلة تتقرا بصوت عالي.
-- أول 3 ثواني: أقوى جزء في المعلومة، من غير أي مقدمة ومن غير "هل تعلم".
-- بعدها المعلومة نفسها في حدود 40 ثانية.
-- بعدها أغرب تفصيلة في حدود 10 ثواني.
-- آخر 5 ثواني: قفلة ذكية تسيب أثر.
-- الطول من 110 لـ 130 كلمة.
-- اكتب السكربت النهائي بس، بدون عناوين ولا شرح ولا رموز.`
+    info: {
+      label: 'معلومة قصيرة',
+      img: 'رسم توضيحي بسيط وواضح، ألوان زاهية',
+      struct: 'معلومة واحدة صحيحة ومثيرة. أول 3 ثواني أقوى جزء فيها من غير مقدمة ومن غير "هل تعلم"، بعدها التفاصيل، وبعدها أغرب تفصيلة، وآخر 5 ثواني قفلة ذكية تسيب أثر.'
     },
     story: {
-      label: 'حدوتة',
-      brief: `اكتب سكربت حدوتة قصيرة للأطفال أو للكبار حسب الفكرة.
-القواعد:
-- بداية تشد في أول 3 ثواني، فيها شخصية ومشكلة.
-- وسط فيه تصعيد وأحداث واضحة.
-- نهاية مُرضية فيها درس خفيف من غير وعظ.
-- اللهجة المصرية البسيطة، جمل قصيرة.
-- الطول من 120 لـ 170 كلمة.
-- اكتب السكربت النهائي بس، بدون عناوين ولا شرح.`
+      label: 'قصة',
+      img: 'رسم كرتوني دافئ',
+      struct: 'قصة فيها شخصية ومشكلة من أول ثانية، تصعيد في الوسط، ونهاية مُرضية فيها درس خفيف من غير وعظ.'
     },
-    mystery: {
-      label: 'ملفات المجهول',
-      brief: `اكتب سكربت فيديو "ملفات المجهول" — قصة غامضة حقيقية أو لغز محيّر.
-القواعد:
-- افتتاحية في أول 3 ثواني بزرع السؤال المحيّر.
-- سرد المشهد والتفاصيل الغريبة بترتيب زمني واضح.
-- اعرض الاحتمالات والتفسيرات المعروفة بدون جزم.
-- اقفل بسؤال مفتوح يخلّي المشاهد يفكر.
-- اللهجة المصرية البسيطة، جمل قصيرة، نبرة هادئة ومشوّقة.
-- الطول من 120 لـ 160 كلمة.
-- اكتب السكربت النهائي بس، بدون عناوين ولا شرح.`
+    kids: {
+      label: 'حدوتة أطفال',
+      img: 'رسم كرتوني ملوّن لطيف للأطفال',
+      struct: 'حدوتة بسيطة للأطفال: بطل صغير، مشكلة سهلة، حل جميل، وكلام مفهوم للأطفال.'
+    },
+    series: {
+      label: 'مسلسل / حلقات',
+      img: 'مشهد سينمائي جذاب',
+      struct: 'حلقة من مسلسل: افتتاحية تشد في أول 3 ثواني، حدث رئيسي واحد، وآخر الحلقة نقطة تشويق للحلقة الجاية.'
+    },
+    explain: {
+      label: 'شرح',
+      img: 'رسم توضيحي تعليمي بسيط',
+      struct: 'شرح واضح لفكرة: السؤال أو المشكلة الأول، بعدين الشرح خطوة خطوة بمثال بسيط، وآخر قفلة تلخّص الفايدة.'
+    },
+    free: {
+      label: 'حر',
+      img: 'صورة معبّرة مناسبة للفكرة',
+      struct: 'امشي على الفكرة زي ما هي، واختار أنسب شكل ليها (معلومة، قصة، شرح، أو إعلان).'
     }
   };
+
+  const DEFAULT_SECONDS = 60;
+
+  function buildBrief({ type, style, audience, seconds }) {
+    const t = TYPES[type] || TYPES.free;
+    const secs = Number(seconds) > 0 ? Number(seconds) : DEFAULT_SECONDS;
+    const words = Math.max(20, Math.round((secs * 2.2) / 10) * 10);
+    const lines = [
+      'اكتب سكربت فيديو قصير باللهجة المصرية البسيطة.',
+      'الشكل: ' + t.struct,
+      `الطول: حوالي ${words} كلمة (فيديو ${secs} ثانية تقريبًا).`,
+      'جمل قصيرة سهلة تتقرا بصوت عالي. بدون عناوين ولا شرح ولا رموز ولا إيموجي. اكتب السكربت النهائي بس.'
+    ];
+    if (style && style.trim()) lines.push('الستايل والنبرة: ' + style.trim());
+    if (audience && audience.trim()) lines.push('الجمهور المستهدف: ' + audience.trim());
+    return lines.join('\n');
+  }
 
   async function timedFetch(url, opts, ms) {
     const ctrl = new AbortController();
@@ -54,8 +65,14 @@ const Providers = (() => {
     try {
       return await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
     } catch (e) {
-      if (e.name === 'AbortError') throw new Error('الاتصال بـ Google اتأخر — جرّب تاني أو كمل بدون مفتاح');
-      throw new Error('مش قادر أوصل لـ Google — اتأكد من النت');
+      if (e.name === 'AbortError') {
+        const err = new Error('الاتصال بـ Google اتأخر — جرّب تاني');
+        err.network = true;
+        throw err;
+      }
+      const err = new Error('مش قادر أوصل لـ Google — اتأكد من النت (' + (e && e.message ? e.message : e) + ')');
+      err.network = true;
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -103,7 +120,7 @@ const Providers = (() => {
   async function callGemini(model, body, apiKey) {
     const r = await timedFetch(`${BASE}/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify(body)
     }, 90000);
     if (!r.ok) throw new Error(errText(r.status, await r.text()));
@@ -117,19 +134,20 @@ const Providers = (() => {
 
   /* ---------- السكربت ---------- */
 
-  async function genScript({ idea, type, apiKey }) {
-    const t = TYPES[type] || TYPES.fact;
-    if (!apiKey) return { text: localScript(idea, type), local: true };
+  async function genScript({ idea, type, style, audience, seconds, apiKey }) {
+    if (!apiKey) return { text: localScript(idea, type), local: true, error: 'مفيش مفتاح متسجل' };
+
     let models = TEXT_FALLBACKS.slice();
+    let lastErr = null;
     try {
       const d = await discover(apiKey);
       if (d.text) models.unshift(d.text);
     } catch (e) {
-      return { text: localScript(idea, type), local: true, error: e.message };
+      lastErr = e;
+      if (e.network) return { text: localScript(idea, type), local: true, error: e.message };
     }
 
-    const prompt = `${t.brief}\n\nالفكرة: ${idea}`;
-    let lastErr;
+    const prompt = `${buildBrief({ type, style, audience, seconds })}\n\nالفكرة: ${idea}`;
     for (const model of [...new Set(models)]) {
       try {
         const j = await callGemini(model, {
@@ -137,11 +155,15 @@ const Providers = (() => {
           generationConfig: { temperature: 0.9 }
         }, apiKey);
         const text = textFrom(j);
-        if (!text) throw new Error('رد فاضي من الموديل');
+        if (!text) throw new Error('رد فاضي من الموديل ' + model);
         return { text, local: false, model };
       } catch (e) { lastErr = e; }
     }
-    return { text: localScript(idea, type), local: true, error: lastErr ? lastErr.message : '' };
+    return {
+      text: localScript(idea, type),
+      local: true,
+      error: lastErr ? lastErr.message : 'مفيش موديل رد'
+    };
   }
 
   function splitSentences(text) {
@@ -158,31 +180,24 @@ const Providers = (() => {
     const sents = splitSentences(clean);
     const first = sents[0] || clean;
     const rest = sents.slice(1);
-    if (type === 'story') {
-      return [
-        `تخيل معايا الحكاية دي: ${first}`,
-        ...rest,
-        'وبعد كل اللي حصل، الحكاية سابت أثر كبير في كل اللي عاشها.',
-        'وده اللي خلّى الناس تفضل تحكيها لحد دلوقتي.'
-      ].join(' ');
-    }
-    if (type === 'mystery') {
-      return [
-        `فيه حاجة غريبة حصلت ومحدش عارف تفسيرها لحد النهارده: ${first}`,
-        ...rest,
-        'الملف اتقفل، لكن الأسئلة لسه مفتوحة.',
-        'والسؤال اللي محدش رد عليه: إيه اللي حصل فعلًا؟'
-      ].join(' ');
-    }
-    return [
-      `خد المعلومة دي: ${first}`,
-      ...rest,
-      'والغريب إن التفصيلة دي هي اللي بتغيّر كل حاجة.',
-      'سبحان اللي خلق وأبدع.'
-    ].join(' ');
+    const open = {
+      info: 'خد المعلومة دي: ',
+      story: 'الحكاية بتبدأ كده: ',
+      kids: 'كان يا ما كان: ',
+      series: 'في الحلقة دي: ',
+      explain: 'تعالى نفهمها ببساطة: ',
+      free: 'تعالى أقولك: '
+    }[type] || 'تعالى أقولك: ';
+    const close = {
+      info: ['والغريب إن التفصيلة دي هي اللي بتغيّر كل حاجة.'],
+      story: ['وبعد كل اللي حصل، الحكاية سابت أثر كبير في كل اللي عاشها.'],
+      kids: ['وخلصت الحدوتة، وكل واحد فيهم اتعلم حاجة حلوة.'],
+      series: ['وده اللي حصل في الحلقة دي، ونشوف في الحلقة الجاية إيه اللي هيحصل.'],
+      explain: ['كده الفكرة بقت واضحة، وجربها بنفسك مرة.'],
+      free: ['وده كان كل حاجة عندي النهارده.']
+    }[type] || ['وده كان كل حاجة عندي النهارده.'];
+    return [open + first, ...rest, ...close].join(' ');
   }
-
-  /* ---------- الصوت ---------- */
 
   function b64ToBytes(b64) {
     const bin = atob(b64);
@@ -307,11 +322,7 @@ const Providers = (() => {
   }
 
   function imagePrompt(sceneText, type) {
-    const style = type === 'story'
-      ? 'رسم كرتوني دافئ للأطفال'
-      : type === 'mystery'
-        ? 'مشهد سينمائي غامض، إضاءة خافتة، ظلال قوية'
-        : 'رسم توضيحي بسيط وواضح، ألوان زاهية';
+    const style = (TYPES[type] && TYPES[type].img) || TYPES.free.img;
     return `${style}، بدون أي كتابة أو حروف أو نصوص داخل الصورة، تفاصيل بسيطة، تكوين عمودي: ${sceneText}`;
   }
 
@@ -319,14 +330,24 @@ const Providers = (() => {
 
   async function testKey(apiKey) {
     const d = await discover(apiKey, true);
-    return {
+    const out = {
       count: d.names.length,
       text: d.text,
       tts: d.tts,
       image: d.image,
       models: d.names.slice(0, 60)
     };
+    try {
+      const j = await callGemini(d.text || TEXT_FALLBACKS[0], {
+        contents: [{ role: 'user', parts: [{ text: 'اكتب كلمة واحدة: تمام' }] }],
+        generationConfig: { temperature: 0 }
+      }, apiKey);
+      out.gen = { ok: true, sample: (textFrom(j) || '').slice(0, 20) };
+    } catch (e) {
+      out.gen = { ok: false, error: e.message };
+    }
+    return out;
   }
 
-  return { TYPES, genScript, genVoice, genImage, imagePrompt, testKey, localScript, discover };
+  return { TYPES, buildBrief, genScript, genVoice, genImage, imagePrompt, testKey, localScript, discover };
 })();
