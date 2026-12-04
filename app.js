@@ -15,6 +15,16 @@
     quality: '720'
   };
 
+  window.addEventListener('error', e => {
+    const h = document.getElementById('scriptHint');
+    if (h && e && e.message) { h.textContent = 'خطأ في الصفحة: ' + e.message; h.classList.add('err'); }
+  });
+  window.addEventListener('unhandledrejection', e => {
+    const h = document.getElementById('scriptHint');
+    const m = e && e.reason && (e.reason.message || e.reason);
+    if (h && m) { h.textContent = 'خطأ غير متوقع: ' + String(m).slice(0, 160); h.classList.add('err'); }
+  });
+
   /* ---------- تخزين محلي آمن ---------- */
   function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   function read(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
@@ -76,16 +86,25 @@
     const idea = $('idea').value.trim();
     if (!idea) { toast('اكتب الفكرة الأول'); return; }
     const btn = $('btnGenScript');
+    const hint = $('scriptHint');
+    hint.classList.remove('err');
+    hint.textContent = 'بجهز الطلب…';
     setBusy(btn, true, 'بيكتب…');
     try {
-      const res = await Providers.genScript({
+      const work = Providers.genScript({
         idea,
         type: state.type,
         style: $('styleInput').value,
         audience: $('audienceInput').value,
         seconds: $('secondsInput').value,
-        apiKey: state.apiKey
+        apiKey: state.apiKey,
+        onProgress: p => {
+          if (p.stage === 'list') hint.textContent = 'بجيب موديلات المفتاح…';
+          else if (p.stage === 'model') hint.textContent = `بجرب ${p.model} (${p.index}/${p.total})…`;
+        }
       });
+      const guard = new Promise((_, rej) => setTimeout(() => rej(new Error('مفيش رد من جوجل بعد 50 ثانية — جرّب تاني')), 60000));
+      const res = await Promise.race([work, guard]);
       $('script').value = res.text;
       state.script = res.text;
       updateStats(); refreshScenes();
@@ -106,7 +125,10 @@
       }
       $('step2').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (err) {
-      toast(err.message || 'حصلت مشكلة');
+      const msg = (err && err.message) ? err.message : 'حصلت مشكلة غير متوقعة';
+      hint.textContent = 'وقفت: ' + msg;
+      hint.classList.add('err');
+      toast(msg);
     } finally {
       setBusy(btn, false);
     }
