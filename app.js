@@ -13,6 +13,7 @@
     style: 'code',
     character: '',
     imageByText: {},
+    look: read('vm_look') || '3d',
     apiKey: '',
     quality: '720'
   };
@@ -328,6 +329,17 @@
 
   $('btnBuildScenes').addEventListener('click', () => { refreshScenes(); toast('اتقسمت من جديد'); });
 
+  [...$('lookChips').children].forEach(c => c.classList.toggle('active', c.dataset.look === state.look));
+  Engine.setLook(state.look);
+  $('lookChips').addEventListener('click', e => {
+    const b = e.target.closest('.chip');
+    if (!b) return;
+    state.look = b.dataset.look;
+    store('vm_look', state.look);
+    Engine.setLook(state.look);
+    [...$('lookChips').children].forEach(c => c.classList.toggle('active', c === b));
+  });
+
   function setStyle(style) {
     state.style = style;
     [...$('styleChips').children].forEach(c => c.classList.toggle('active', c.dataset.style === style));
@@ -337,7 +349,7 @@
 
   async function sceneImage(i) {
     const url = await Providers.genImage({
-      prompt: Providers.imagePrompt(state.scenes[i].text, state.type, state.character),
+      prompt: Providers.imagePrompt(state.scenes[i].text, state.type, state.character, state.look),
       apiKey: state.apiKey
     });
     state.scenes[i].imageUrl = url;
