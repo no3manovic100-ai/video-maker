@@ -60,10 +60,24 @@
   function refreshScenes() {
     const script = currentScript();
     if (!script) return;
-    state.scenes = Engine.buildScenes(script);
-    state.scenesSource = script;
-    state.scenes.forEach(s => { if (state.imageByText[s.text]) s.imageUrl = state.imageByText[s.text]; });
+    // لو السكربت ما اتغيرش من آخر مرة، منعيدش تقسيم المشاهد عشان ترتيب المستخدم و صوره يفضلوا زي ما هما
+    if (state.scenesSource !== script || !state.scenes.length) {
+      state.scenes = Engine.buildScenes(script);
+      state.scenesSource = script;
+      applyOrder();
+      state.scenes.forEach(s => {
+        if (!s.imageUrl && state.imageByText[s.text]) s.imageUrl = state.imageByText[s.text];
+        if (!s.imageUrl) {
+          const saved = read(imgKey(s.text));
+          if (saved) { s.imageUrl = saved; state.imageByText[s.text] = saved; }
+        }
+      });
+    }
     if (state.scenes.some(s => s.imageUrl)) Engine.loadImages(state.scenes);
+    renderScenes();
+  }
+
+  function renderScenes() {
     const list = $('sceneList');
     list.innerHTML = '';
     state.scenes.forEach((s, i) => {
@@ -75,11 +89,106 @@
       const regen = state.style === 'ai'
         ? `<button class="regen" data-regen="${i}" type="button">غيّرها</button>`
         : '';
-      row.innerHTML = `${lead}<span class="txt">${escapeHtml(s.text)}</span>${regen}`;
+      row.innerHTML = `${lead}<span class="txt">${escapeHtml(s.text)}</span>` +
+        `<span class="scene-actions">` +
+        `<label class="mini" title="ارفع صورة من الاستوديو">🖼<input class="vh" type="file" accept="image/*" data-upload="${i}"></label>` +
+        (s.imageUrl ? `<button class="mini" data-clear="${i}" type="button" title="امسح الصورة">✕</button>` : '') +
+        `<button class="mini" data-up="${i}" type="button" title="قدّم المشهد"${i === 0 ? ' disabled' : ''}>↑</button>` +
+        `<button class="mini" data-down="${i}" type="button" title="أخّر المشهد"${i === state.scenes.length - 1 ? ' disabled' : ''}>↓</button>` +
+        regen + `</span>`;
       list.appendChild(row);
     });
     $('scenesHint').textContent = `${state.scenes.length} مشهد.`;
     if (state.character && $('charSheet').value !== state.character) $('charSheet').value = state.character;
+  }
+
+  /* ---------- صور المشاهد من استوديو الموبايل (بتفضل في المتصفح بس) ---------- */
+  function imgKey(text) {
+    let h = 5381;
+    const s = String(text || '');
+    for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+    return 'vm_si_' + Math.abs(h).toString(36);
+  }
+
+  function applyOrder() {
+    const ord = (read('vm_order') || '').split(',').filter(Boolean);
+    if (!ord.length || state.scenes.length < 2) return;
+    const pos = t => { const i = ord.indexOf(imgKey(t)); return i === -1 ? 9999 : i; };
+    state.scenes = state.scenes
+      .map((s, i) => ({ s, i }))
+      .sort((a, b) => (pos(a.s.text) - pos(b.s.text)) || (a.i - b.i))
+      .map(x => x.s);
+  }
+
+  function saveSceneImage(text, dataUrl) {
+    try { localStorage.setItem(imgKey(text), dataUrl); return true; } catch (e) { return false; }
+  }
+
+  function shrinkImage(file, maxSide = 1280, quality = 0.85) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          c.getContext('2d').drawImage(img, 0, 0, w, h);
+          URL.revokeObjectURL(url);
+          resolve(c.toDataURL('image/jpeg', quality));
+        } catch (e) {
+          URL.revokeObjectURL(url);
+          reject(e);
+        }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('الصورة مش مقروءة')); };
+      img.src = url;
+    });
+  }
+
+  async function useSceneImage(i, file) {
+    if (!file) return;
+    if (!/^image\//.test(file.type || '')) { toast('اختار صورة من الاستوديو'); return; }
+    $('imagesHint').textContent = 'بجهز الصورة…';
+    try {
+      const dataUrl = await shrinkImage(file);
+      const s = state.scenes[i];
+      if (!s) return;
+      s.imageUrl = dataUrl;
+      s.img = null;
+      state.imageByText[s.text] = dataUrl;
+      const kept = saveSceneImage(s.text, dataUrl);
+      await Engine.loadImages(state.scenes);
+      renderScenes();
+      $('imagesHint').textContent = kept
+        ? 'الصورة اتحفظت في متصفحك بس — هتفضل موجودة لو رجعت للصفحة تاني.'
+        : 'الصورة اتحطت على المشهد، بس مساحة المتصفح اتملّت فمش هتفضل بعد ما تقفل الصفحة.';
+      unlock('step5');
+    } catch (e) {
+      $('imagesHint').textContent = 'مش قادر أقرا الصورة دي. لو جاية من الآيفون (HEIC) حوّلها JPG أو خد سكرين شوت وارفعها.';
+    }
+  }
+
+  function clearSceneImage(i) {
+    const s = state.scenes[i];
+    if (!s) return;
+    s.imageUrl = null;
+    s.img = null;
+    delete state.imageByText[s.text];
+    try { localStorage.removeItem(imgKey(s.text)); } catch (e) {}
+    renderScenes();
+    $('imagesHint').textContent = 'الصورة اتمسحت من المشهد.';
+  }
+
+  function moveScene(i, dir) {
+    const j = i + dir;
+    if (j < 0 || j >= state.scenes.length) return;
+    const a = state.scenes;
+    const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+    store('vm_order', a.map(s => imgKey(s.text)).join(','));
+    renderScenes();
   }
 
   function escapeHtml(s) {
@@ -379,6 +488,12 @@
   }
 
   $('sceneList').addEventListener('click', async e => {
+    const up = e.target.closest('[data-up]');
+    if (up) { moveScene(Number(up.dataset.up), -1); return; }
+    const down = e.target.closest('[data-down]');
+    if (down) { moveScene(Number(down.dataset.down), 1); return; }
+    const clr = e.target.closest('[data-clear]');
+    if (clr) { clearSceneImage(Number(clr.dataset.clear)); return; }
     const b = e.target.closest('[data-regen]');
     if (!b) return;
     const i = Number(b.dataset.regen);
@@ -398,6 +513,15 @@
     }
   });
 
+  $('sceneList').addEventListener('change', e => {
+    const inp = e.target.closest('[data-upload]');
+    if (!inp) return;
+    const i = Number(inp.dataset.upload);
+    const file = inp.files && inp.files[0];
+    inp.value = '';
+    if (file) useSceneImage(i, file);
+  });
+
   $('charSheet').addEventListener('input', () => { state.character = $('charSheet').value; });
 
   $('btnGenImages').addEventListener('click', () => { generateAllImages(false); });
@@ -409,7 +533,7 @@
     const script = currentScript();
     if (!script) { toast('محتاج سكربت الأول'); return; }
     if (!state.scenes.length || state.scenesSource !== script) refreshScenes();
-    if (state.style === 'ai') await Engine.loadImages(state.scenes);
+    if (state.scenes.some(s => s.imageUrl)) await Engine.loadImages(state.scenes);
 
     const btn = $('btnRender');
     setBusy(btn, true, 'بيصنع الفيديو…');
@@ -460,8 +584,11 @@
   $('btnCloseSettings').addEventListener('click', () => $('settingsModal').classList.add('hidden'));
 
   function applyKey(k) {
-    state.apiKey = k.trim();
-    store('vm_api_key', state.apiKey);
+    state.apiKey = (k || '').trim();
+    try {
+      if (state.apiKey) localStorage.setItem('vm_api_key', state.apiKey);
+      else localStorage.removeItem('vm_api_key');
+    } catch (e) {}
     const badge = $('modeBadge');
     badge.textContent = state.apiKey ? 'Google متصل' : 'بدون مفتاح';
     badge.classList.toggle('on', !!state.apiKey);
@@ -481,6 +608,13 @@
       hint.textContent = '';
     }
     toast(state.apiKey ? 'المفتاح اتحفظ على الجهاز ده' : 'شغال بدون مفتاح');
+  });
+
+  $('btnForgetKey').addEventListener('click', () => {
+    applyKey('');
+    $('apiKeyInput').value = '';
+    $('keyStatus').textContent = 'المفتاح اتمسح من المتصفح. مش هيتستخدم تاني لحد ما تكتبه من جديد.';
+    toast('المفتاح اتمسح من الجهاز');
   });
 
   $('btnTestKey').addEventListener('click', async () => {
