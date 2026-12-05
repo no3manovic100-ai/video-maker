@@ -270,6 +270,143 @@ const Engine = (() => {
     ctx.restore();
   }
 
+  /* ---------- 3D (three.js من CDN، مع رجوع للمرسوم لو مش متاح) ---------- */
+  let threePromise = null;
+  const three3d = { ready: false, seed: null, char: null };
+  let lookMode = '3d';
+  function setLook(l) { lookMode = l || '3d'; }
+
+  function loadThree() {
+    if (window.THREE) return Promise.resolve(window.THREE);
+    if (!threePromise) {
+      threePromise = new Promise((res, rej) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js';
+        sc.async = true;
+        sc.onload = () => (window.THREE ? res(window.THREE) : rej(new Error('three مش موجود')));
+        sc.onerror = () => rej(new Error('مش قادر أحمّل three'));
+        document.head.appendChild(sc);
+      });
+    }
+    return threePromise;
+  }
+
+  async function prepare3D(W, H) {
+    if (three3d.ready) return three3d;
+    const THREE = await loadThree();
+    const scale = 0.75;
+    const cw = Math.round(W * scale), ch = Math.round(H * scale);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(1);
+    renderer.setSize(cw, ch, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(38, cw / ch, 0.1, 100);
+    camera.position.set(0, 0.55, 4.6);
+
+    scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x2a2438, 0.85));
+    const key = new THREE.DirectionalLight(0xffffff, 1.25);
+    key.position.set(2.2, 3.4, 2.6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(512, 512);
+    key.shadow.camera.near = 0.5; key.shadow.camera.far = 12;
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0x8fb7ff, 0.55);
+    rim.position.set(-2.4, 1.6, -2.2);
+    scene.add(rim);
+
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(7, 7), new THREE.ShadowMaterial({ opacity: 0.32 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.95;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    three3d.THREE = THREE; three3d.renderer = renderer; three3d.scene = scene;
+    three3d.camera = camera; three3d.canvas = renderer.domElement;
+    three3d.ready = true;
+    return three3d;
+  }
+
+  function makeCharacter3D(THREE, seed) {
+    const g = new THREE.Group();
+    const pick = (arr, n) => new THREE.Color(arr[Math.floor(hashRnd(seed, n) * arr.length)]);
+    const mat = (c, r) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: 0.04 });
+    const skinMat = mat(pick(SKIN, 1), 0.72);
+    const hairMat = mat(pick(HAIR, 2), 0.5);
+    const shirtMat = mat(pick(SHIRT, 3), 0.62);
+    const pantsMat = mat(new THREE.Color('#2b2f45'), 0.8);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.42, 32, 32), skinMat);
+    head.position.y = 0.62; head.castShadow = true;
+    g.add(head);
+
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(0.447, 32, 32, 0, Math.PI * 2, 0, Math.PI * 0.40), hairMat);
+    hair.position.y = 0.66; hair.castShadow = true;
+    g.add(hair);
+
+    const eyeMat = mat(new THREE.Color('#141420'), 0.25);
+    const eyeGeo = new THREE.SphereGeometry(0.062, 16, 16);
+    const e1 = new THREE.Mesh(eyeGeo, eyeMat); e1.position.set(-0.145, 0.60, 0.365);
+    const e2 = new THREE.Mesh(eyeGeo, eyeMat); e2.position.set(0.145, 0.60, 0.365);
+    g.add(e1); g.add(e2);
+
+    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.022, 8, 24, Math.PI), mat(new THREE.Color('#7a3b2e'), 0.5));
+    smile.position.set(0, 0.48, 0.36);
+    smile.rotation.z = Math.PI;
+    g.add(smile);
+
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.36, 12, 24), shirtMat);
+    body.position.y = 0.02; body.castShadow = true;
+    g.add(body);
+
+    const armGeo = new THREE.CapsuleGeometry(0.078, 0.34, 8, 16);
+    const mkArm = (x) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(x, 0.26, 0);
+      const arm = new THREE.Mesh(armGeo, skinMat);
+      arm.position.y = -0.24; arm.castShadow = true;
+      pivot.add(arm);
+      g.add(pivot);
+      return pivot;
+    };
+    const armL = mkArm(-0.36), armR = mkArm(0.36);
+    armL.rotation.z = 0.18; armR.rotation.z = -0.18;
+
+    const legGeo = new THREE.CapsuleGeometry(0.095, 0.28, 8, 16);
+    const legL = new THREE.Mesh(legGeo, pantsMat); legL.position.set(-0.14, -0.46, 0); legL.castShadow = true;
+    const legR = new THREE.Mesh(legGeo, pantsMat); legR.position.set(0.14, -0.46, 0); legR.castShadow = true;
+    g.add(legL); g.add(legR);
+
+    g.userData = { head, hair, armL, armR, legL, legR, e1, e2, smile };
+    return g;
+  }
+
+  function render3D(t, seed) {
+    if (!three3d.ready) return false;
+    const { THREE, renderer, scene, camera } = three3d;
+    if (three3d.seed !== seed) {
+      if (three3d.char) scene.remove(three3d.char);
+      three3d.char = makeCharacter3D(THREE, seed);
+      scene.add(three3d.char);
+      three3d.seed = seed;
+    }
+    const c = three3d.char, u = c.userData;
+    c.position.y = -0.02 + Math.sin(t * 2.0 + seed) * 0.03;
+    c.rotation.y = Math.sin(t * 0.55 + seed) * 0.3;
+    u.armR.rotation.z = -0.18 - Math.max(0, Math.sin(t * 2.4 + seed)) * 0.95;
+    u.armL.rotation.z = 0.18 + Math.sin(t * 1.6 + seed) * 0.18;
+    u.head.rotation.z = Math.sin(t * 0.9 + seed) * 0.05;
+    const blink = Math.sin(t * 2.7 + seed) > 0.96 ? 0.15 : 1;
+    u.e1.scale.y = blink; u.e2.scale.y = blink;
+    camera.position.x = Math.sin(t * 0.22) * 0.4;
+    camera.position.y = 0.55 + Math.sin(t * 0.18) * 0.09;
+    camera.lookAt(0, 0.1, 0);
+    renderer.render(scene, camera);
+    return true;
+  }
+
   function drawIcon(ctx, W, H, emoji, t, p, pal) {
     drawOrb(ctx, W, H, pal, t, p);
     const size = Math.round(H * 0.13);
@@ -357,7 +494,13 @@ const Engine = (() => {
 
     drawBackground(ctx, W, H, pal, t);
     if (scene.img) drawPhoto(ctx, W, H, scene.img, t, p, i);
-    else { drawCharacter(ctx, W, H, pal, t, p, i + 1); drawPropBadge(ctx, W, H, scene.emoji, t, i + 1); }
+    else if (lookMode === '3d' && render3D(t, i + 1)) {
+      ctx.drawImage(three3d.canvas, 0, 0, W, H);
+      drawPropBadge(ctx, W, H, scene.emoji, t, i + 1);
+    } else {
+      drawCharacter(ctx, W, H, pal, t, p, i + 1);
+      drawPropBadge(ctx, W, H, scene.emoji, t, i + 1);
+    }
     drawCaption(ctx, W, H, scene.text, p);
 
     // fade at scene start
@@ -466,6 +609,10 @@ const Engine = (() => {
       src.connect(g); g.connect(actx.destination);
     }
 
+    if (lookMode === '3d' && scenes.some(sc => !sc.img)) {
+      try { await prepare3D(width, height); } catch (e) { three3d.ready = false; }
+    }
+
     const stream = canvas.captureStream(fps);
     if (audioBuffer) dest.stream.getAudioTracks().forEach(tr => stream.addTrack(tr));
     const made = makeRecorder(stream, width);
@@ -500,5 +647,5 @@ const Engine = (() => {
     return { blob, mime, ext: (mime || '').includes('mp4') ? 'mp4' : 'webm', duration: total };
   }
 
-  return { buildScenes, makeVideo, decodeAudio, loadImages, pickEmoji, pickMime, drawFrame, computeTimes };
+  return { buildScenes, makeVideo, decodeAudio, loadImages, pickEmoji, pickMime, drawFrame, computeTimes, prepare3D, render3D, setLook, has3D: () => three3d.ready };
 })();
