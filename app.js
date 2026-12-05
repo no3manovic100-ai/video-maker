@@ -11,6 +11,8 @@
     scenes: [],
     scenesSource: '',
     style: 'code',
+    character: '',
+    imageByText: {},
     apiKey: '',
     quality: '720'
   };
@@ -59,15 +61,24 @@
     if (!script) return;
     state.scenes = Engine.buildScenes(script);
     state.scenesSource = script;
+    state.scenes.forEach(s => { if (state.imageByText[s.text]) s.imageUrl = state.imageByText[s.text]; });
+    if (state.scenes.some(s => s.imageUrl)) Engine.loadImages(state.scenes);
     const list = $('sceneList');
     list.innerHTML = '';
     state.scenes.forEach((s, i) => {
       const row = document.createElement('div');
       row.className = 'scene';
-      row.innerHTML = `<span class="emo">${s.img ? '🖼' : s.emoji}</span><span class="txt">${escapeHtml(s.text)}</span>`;
+      const lead = s.imageUrl
+        ? `<img class="thumb" src="${s.imageUrl}" alt="مشهد ${i + 1}">`
+        : `<span class="emo">${s.emoji}</span>`;
+      const regen = state.style === 'ai'
+        ? `<button class="regen" data-regen="${i}" type="button">غيّرها</button>`
+        : '';
+      row.innerHTML = `${lead}<span class="txt">${escapeHtml(s.text)}</span>${regen}`;
       list.appendChild(row);
     });
     $('scenesHint').textContent = `${state.scenes.length} مشهد.`;
+    if (state.character && $('charSheet').value !== state.character) $('charSheet').value = state.character;
   }
 
   function escapeHtml(s) {
@@ -124,6 +135,16 @@
         hint.classList.add('err');
       }
       $('step2').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (state.apiKey && ['story', 'kids', 'series'].includes(state.type)) {
+        setStyle('ai');
+        $('imagesHint').textContent = 'بجهز وصف الشخصية وبعدها هولّد صور المشاهد…';
+        Providers.characterSheet({ script: res.text, type: state.type, apiKey: state.apiKey })
+          .then(c => { if (c) { state.character = c; refreshScenes(); } })
+          .catch(() => {})
+          .then(() => generateAllImages(true));
+      } else if (!state.apiKey) {
+        $('imagesHint').textContent = 'من غير مفتاح، المشاهد بتترسم بشخصيات كرتونية بسيطة. لو عايز صور أدق سجّل مفتاح Google من ⚙.';
+      }
     } catch (err) {
       const msg = (err && err.message) ? err.message : 'حصلت مشكلة غير متوقعة';
       hint.textContent = 'وقفت: ' + msg;
@@ -236,6 +257,42 @@
     if (f) await setAudio(f, f.name);
   });
 
+  /* ---------- اختيارات الصوت ---------- */
+  const PREVIEW_TEXT = 'أهلاً بيك. أنا الصوت ده، واسمعني وأنا بحكي: كان في يوم من الأيام قطة شاطرة، وكانت بتحب تلف البلد كلها.';
+  function fillSelect(el, items, current) {
+    el.innerHTML = items.map(i => `<option value="${i.id}">${i.label}</option>`).join('');
+    if (current) el.value = current;
+  }
+  function voiceOptions() {
+    return { voiceName: $('voiceSelect').value || 'Aoede', style: $('styleSelect').value || 'story', speed: $('speedSelect').value || 'normal' };
+  }
+  fillSelect($('voiceSelect'), Providers.VOICES, read('vm_voice') || 'Aoede');
+  fillSelect($('styleSelect'), Providers.STYLES, read('vm_style') || 'story');
+  fillSelect($('speedSelect'), Providers.SPEEDS, read('vm_speed') || 'normal');
+  [['voiceSelect', 'vm_voice'], ['styleSelect', 'vm_style'], ['speedSelect', 'vm_speed']].forEach(([id, key]) => {
+    $(id).addEventListener('change', () => store(key, $(id).value));
+  });
+
+  $('btnPreviewVoice').addEventListener('click', async () => {
+    if (!state.apiKey) { toast('التوليد الصوتي محتاج مفتاح Google من الإعدادات'); return; }
+    const btn = $('btnPreviewVoice');
+    setBusy(btn, true, 'بيجرب…');
+    $('ttsHint').textContent = 'بسمّعك الصوت…';
+    try {
+      const blob = await Providers.genVoice(Object.assign({ text: PREVIEW_TEXT, apiKey: state.apiKey }, voiceOptions()));
+      const url = URL.createObjectURL(blob);
+      $('audioPlayer').src = url;
+      $('audioResult').classList.remove('hidden');
+      $('audioPlayer').play().catch(() => {});
+      $('ttsHint').textContent = 'ده شكل الصوت والأداء. لو عاجبك اضغط ولّد الصوت.';
+    } catch (e) {
+      $('ttsHint').textContent = 'مش قادر أولد الصوت: ' + (e.message || '');
+      toast('فشل تجربة الصوت');
+    } finally {
+      setBusy(btn, false);
+    }
+  });
+
   $('btnTTS').addEventListener('click', async () => {
     const script = currentScript();
     if (!script) { toast('محتاج سكربت الأول'); return; }
@@ -243,10 +300,16 @@
     const btn = $('btnTTS');
     setBusy(btn, true, 'بيولّد الصوت…');
     try {
-      const blob = await Providers.genVoice({ text: script, apiKey: state.apiKey });
+      const opts = voiceOptions();
+      $('ttsHint').textContent = `بيولّد بصوت ${opts.voiceName}…`;
+      const blob = await Providers.genVoice(Object.assign({ text: script, apiKey: state.apiKey }, opts, {
+        onProgress: p => { $('ttsHint').textContent = `بيولّد بصوت ${p.voice} (${p.model})…`; }
+      }));
       await setAudio(blob, 'صوت مولّد');
+      $('ttsHint').textContent = 'الصوت جاهز. اسمعه ولو عايز تغيّر الأداء اختار تاني واضغط ولّد الصوت.';
     } catch (e) {
-      toast(e.message || 'فشل توليد الصوت');
+      $('ttsHint').textContent = 'فشل توليد الصوت: ' + (e.message || '');
+      toast('فشل توليد الصوت');
     } finally {
       setBusy(btn, false);
     }
@@ -259,34 +322,73 @@
     state.style = b.dataset.style;
     [...$('styleChips').children].forEach(c => c.classList.toggle('active', c === b));
     $('btnGenImages').classList.toggle('hidden', state.style !== 'ai');
+    $('charWrap').classList.toggle('hidden', state.style !== 'ai');
+    refreshScenes();
   });
 
   $('btnBuildScenes').addEventListener('click', () => { refreshScenes(); toast('اتقسمت من جديد'); });
 
-  $('btnGenImages').addEventListener('click', async () => {
-    if (!state.apiKey) { toast('توليد الصور محتاج مفتاح Google من الإعدادات'); return; }
-    refreshScenes();
+  function setStyle(style) {
+    state.style = style;
+    [...$('styleChips').children].forEach(c => c.classList.toggle('active', c.dataset.style === style));
+    $('btnGenImages').classList.toggle('hidden', style !== 'ai');
+    $('charWrap').classList.toggle('hidden', style !== 'ai');
+  }
+
+  async function sceneImage(i) {
+    const url = await Providers.genImage({
+      prompt: Providers.imagePrompt(state.scenes[i].text, state.type, state.character),
+      apiKey: state.apiKey
+    });
+    state.scenes[i].imageUrl = url;
+    state.imageByText[state.scenes[i].text] = url;
+    return url;
+  }
+
+  async function generateAllImages(auto) {
+    if (!state.apiKey) { if (!auto) toast('توليد الصور محتاج مفتاح Google من الإعدادات'); return; }
+    setStyle('ai');
     const btn = $('btnGenImages');
     setBusy(btn, true, 'بيولّد الصور…');
     try {
       for (let i = 0; i < state.scenes.length; i++) {
         $('imagesHint').textContent = `بيولّد صورة ${i + 1} من ${state.scenes.length}…`;
-        const url = await Providers.genImage({
-          prompt: Providers.imagePrompt(state.scenes[i].text, state.type),
-          apiKey: state.apiKey
-        });
-        state.scenes[i].imageUrl = url;
+        await sceneImage(i);
+        await Engine.loadImages(state.scenes);
+        refreshScenes();
       }
-      await Engine.loadImages(state.scenes);
-      refreshScenes();
-      $('imagesHint').textContent = 'الصور جاهزة.';
+      $('imagesHint').textContent = 'الصور جاهزة. لو مش عاجبك أي مشهد اضغط "غيّرها" جنبه.';
       unlock('step5');
     } catch (e) {
-      $('imagesHint').textContent = e.message || 'فشل توليد الصور';
+      $('imagesHint').textContent = 'توليد الصور وقف: ' + (e.message || '');
     } finally {
       setBusy(btn, false);
     }
+  }
+
+  $('sceneList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-regen]');
+    if (!b) return;
+    const i = Number(b.dataset.regen);
+    if (!state.apiKey) { toast('توليد الصور محتاج مفتاح Google'); return; }
+    setBusy(b, true, '…');
+    $('imagesHint').textContent = `بيغيّر صورة مشهد ${i + 1}…`;
+    try {
+      state.scenes[i].imageUrl = null;
+      await sceneImage(i);
+      await Engine.loadImages(state.scenes);
+      refreshScenes();
+      $('imagesHint').textContent = 'اتغيرت.';
+    } catch (err) {
+      $('imagesHint').textContent = 'مش قادر أغيّر الصورة: ' + (err.message || '');
+    } finally {
+      setBusy(b, false);
+    }
   });
+
+  $('charSheet').addEventListener('input', () => { state.character = $('charSheet').value; });
+
+  $('btnGenImages').addEventListener('click', () => { generateAllImages(false); });
 
   /* ---------- 5: التصدير ---------- */
   $('quality').addEventListener('change', e => { state.quality = e.target.value; });
