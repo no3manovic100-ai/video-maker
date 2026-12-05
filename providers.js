@@ -32,6 +32,14 @@ const Providers = (() => {
     { id: 'none', label: 'من غير توجيه (الصوت الطبيعي)', en: '' }
   ];
 
+  // شكل الصور: 3D افتراضي زي أفلام الأنيميشن
+  const LOOKS = [
+    { id: '3d', label: '3D زي بيكسار', en: 'high-quality 3D animated movie still, Pixar-style 3D render, soft global illumination, rounded shapes, subsurface skin, cinematic lighting, shallow depth of field' },
+    { id: 'toon', label: 'كرتون 2D', en: 'flat 2D cartoon illustration, bold clean outlines, flat colors' },
+    { id: 'paint', label: 'ألوان مائية', en: 'soft watercolor illustration, textured paper, gentle washes' },
+    { id: 'real', label: 'واقعي', en: 'photorealistic, natural light, 50mm lens, shallow depth of field' }
+  ];
+
   const SPEEDS = [
     { id: 'slow', label: 'أبطأ', en: 'speaking slightly slower than normal' },
     { id: 'normal', label: 'عادي', en: '' },
@@ -445,12 +453,13 @@ const Providers = (() => {
     throw lastErr || new Error('توليد الصور مش متاح على المفتاح ده');
   }
 
-  function imagePrompt(sceneText, type, character) {
-    const style = (TYPES[type] && TYPES[type].img) || TYPES.free.img;
+  function imagePrompt(sceneText, type, character, look) {
+    const lk = LOOKS.find(x => x.id === look) || LOOKS[0];
+    const typeStyle = (TYPES[type] && TYPES[type].img) || TYPES.free.img;
     const who = character && String(character).trim()
-      ? `نفس الشخصية في كل المشاهد (${String(character).trim()})، `
+      ? `same character in every scene (${String(character).trim()}), `
       : '';
-    return `${style}، ${who}بدون أي كتابة أو حروف أو نصوص داخل الصورة، تفاصيل بسيطة، تكوين عمودي: ${sceneText}`;
+    return `${lk.en}, ${typeStyle}, ${who}no text, no letters, no words in the image, vertical composition: ${sceneText}`;
   }
 
   // وصف ثابت للشخصيات من السكربت عشان الشكل يفضل واحد في كل المشاهد
@@ -493,5 +502,5 @@ const Providers = (() => {
     return out;
   }
 
-  return { TYPES, buildBrief, VOICES, STYLES, SPEEDS, styleText, genScript, genVoice, genImage, imagePrompt, characterSheet, testKey, localScript, discover };
+  return { TYPES, buildBrief, VOICES, STYLES, SPEEDS, LOOKS, styleText, genScript, genVoice, genImage, imagePrompt, characterSheet, testKey, localScript, discover };
 })();
