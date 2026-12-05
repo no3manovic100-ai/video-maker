@@ -170,6 +170,106 @@ const Engine = (() => {
     ctx.stroke();
   }
 
+  const SKIN = ['#f3c9a6', '#e6b48f', '#c98a62', '#a86a45', '#8a5232'];
+  const HAIR = ['#241a13', '#4a2c1a', '#121212', '#6b4a2b', '#3a2a4a'];
+  const SHIRT = ['#4fd1c5', '#f6ad55', '#9f7aea', '#63b3ed', '#f687b3', '#68d391'];
+
+  function hashRnd(seed, n) {
+    const x = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453;
+    return Math.abs(x - Math.floor(x));
+  }
+
+  // شخصية مرسومة بسيطة: راس وجسم وإيدين ورجلين، بحركة خفيفة
+  function drawCharacter(ctx, W, H, pal, t, p, seed) {
+    const skin = SKIN[Math.floor(hashRnd(seed, 1) * SKIN.length)];
+    const hair = HAIR[Math.floor(hashRnd(seed, 2) * HAIR.length)];
+    const shirt = SHIRT[Math.floor(hashRnd(seed, 3) * SHIRT.length)];
+    const longHair = hashRnd(seed, 4) > 0.45;
+    const cx = W / 2 + Math.sin(t * 0.6 + seed) * W * 0.012;
+    const baseY = H * 0.68;
+    const headR = H * 0.085;
+    const bob = Math.sin(t * 2.1 + seed) * H * 0.006;
+    const headY = baseY - H * 0.30 + bob;
+
+    ctx.save();
+    ctx.globalAlpha = 0.3;
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY + H * 0.02, headR * 1.9, headR * 0.4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#000'; ctx.fill();
+    ctx.restore();
+
+    // رجلين
+    ctx.strokeStyle = '#2b2b3a'; ctx.lineWidth = headR * 0.42; ctx.lineCap = 'round';
+    const swing = Math.sin(t * 1.6 + seed) * headR * 0.12;
+    ctx.beginPath(); ctx.moveTo(cx - headR * 0.35, baseY - H * 0.10); ctx.lineTo(cx - headR * 0.45 + swing, baseY); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + headR * 0.35, baseY - H * 0.10); ctx.lineTo(cx + headR * 0.45 - swing, baseY); ctx.stroke();
+
+    // جسم
+    const bodyTop = headY + headR * 1.1;
+    const bodyH = (baseY - H * 0.10) - bodyTop;
+    ctx.fillStyle = shirt;
+    roundRect(ctx, cx - headR * 0.95, bodyTop, headR * 1.9, bodyH, headR * 0.5); ctx.fill();
+
+    // إيدين
+    ctx.strokeStyle = skin; ctx.lineWidth = headR * 0.32;
+    const wave = Math.sin(t * 2.4 + seed) * headR * 0.5;
+    ctx.beginPath(); ctx.moveTo(cx - headR * 0.95, bodyTop + bodyH * 0.18); ctx.lineTo(cx - headR * 1.5, bodyTop + bodyH * 0.55 + wave * 0.3); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx + headR * 0.95, bodyTop + bodyH * 0.18); ctx.lineTo(cx + headR * 1.5, bodyTop + bodyH * 0.55 - wave); ctx.stroke();
+
+    // شعر ورا الراس
+    if (longHair) {
+      ctx.fillStyle = hair;
+      roundRect(ctx, cx - headR * 1.08, headY - headR * 0.2, headR * 0.4, headR * 1.9, headR * 0.2); ctx.fill();
+      roundRect(ctx, cx + headR * 0.68, headY - headR * 0.2, headR * 0.4, headR * 1.9, headR * 0.2); ctx.fill();
+    }
+
+    // راس
+    ctx.beginPath(); ctx.arc(cx, headY, headR, 0, Math.PI * 2); ctx.fillStyle = skin; ctx.fill();
+
+    // شعر فوق (غرة قصيرة فوق العينين)
+    ctx.fillStyle = hair;
+    ctx.beginPath();
+    ctx.ellipse(cx, headY - headR * 0.58, headR * 1.03, headR * 0.52, 0, 0, Math.PI * 2);
+    ctx.fill();
+    if (!longHair) {
+      ctx.beginPath();
+      ctx.ellipse(cx - headR * 0.95, headY - headR * 0.05, headR * 0.22, headR * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(cx + headR * 0.95, headY - headR * 0.05, headR * 0.22, headR * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // عينين + رمشة
+    const blink = Math.sin(t * 2.7 + seed * 2) > 0.96 ? 0.12 : 1;
+    ctx.fillStyle = '#20202a';
+    ctx.beginPath(); ctx.ellipse(cx - headR * 0.33, headY - headR * 0.04, headR * 0.1, headR * 0.13 * blink, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(cx + headR * 0.33, headY - headR * 0.04, headR * 0.1, headR * 0.13 * blink, 0, 0, Math.PI * 2); ctx.fill();
+
+    // ابتسامة وخدود
+    ctx.strokeStyle = '#8a4a3a'; ctx.lineWidth = headR * 0.09;
+    ctx.beginPath(); ctx.arc(cx, headY + headR * 0.16, headR * 0.4, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+    ctx.fillStyle = 'rgba(240,120,120,.32)';
+    ctx.beginPath(); ctx.arc(cx - headR * 0.6, headY + headR * 0.2, headR * 0.15, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + headR * 0.6, headY + headR * 0.2, headR * 0.15, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // شارة صغيرة فيها الإيموجي كدلالة على موضوع المشهد
+  function drawPropBadge(ctx, W, H, emoji, t, seed) {
+    if (!emoji) return;
+    const r = H * 0.052;
+    const x = W * 0.74 + Math.cos(t * 0.8 + seed) * W * 0.04;
+    const y = H * 0.24 + Math.sin(t * 0.9 + seed) * H * 0.015;
+    ctx.save();
+    ctx.globalAlpha = 0.95;
+    ctx.beginPath(); ctx.arc(x, y, r * 1.15, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
+    ctx.font = `${Math.round(r * 1.5)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(emoji, x, y);
+    ctx.restore();
+  }
+
   function drawIcon(ctx, W, H, emoji, t, p, pal) {
     drawOrb(ctx, W, H, pal, t, p);
     const size = Math.round(H * 0.13);
@@ -186,8 +286,10 @@ const Engine = (() => {
     ctx.restore();
   }
 
-  function drawPhoto(ctx, W, H, img, t, p) {
-    const scale = 1.06 + 0.10 * p;
+  function drawPhoto(ctx, W, H, img, t, p, i) {
+    const dir = (i || 0) % 4;
+    const grow = dir === 1 ? (1 - p) : p;
+    const scale = 1.05 + 0.13 * grow;
     const iw = img.width, ih = img.height;
     const targetRatio = W / H;
     let sw = iw, sh = ih, sx = 0, sy = 0;
@@ -196,7 +298,9 @@ const Engine = (() => {
     const w = W * scale, h = H * scale;
     ctx.save();
     ctx.globalAlpha = 0.92;
-    ctx.drawImage(img, sx, sy, sw, sh, (W - w) / 2 + Math.sin(t * 0.3) * W * 0.01, (H - h) / 2, w, h);
+    const dx = dir === 2 ? (p - 0.5) * W * 0.05 : dir === 3 ? -(p - 0.5) * W * 0.05 : Math.sin(t * 0.3) * W * 0.008;
+    const dy = dir === 0 ? -(p - 0.5) * H * 0.04 : 0;
+    ctx.drawImage(img, sx, sy, sw, sh, (W - w) / 2 + dx, (H - h) / 2 + dy, w, h);
     ctx.restore();
     const veil = ctx.createLinearGradient(0, H * 0.45, 0, H);
     veil.addColorStop(0, 'rgba(0,0,0,0)');
@@ -252,8 +356,8 @@ const Engine = (() => {
     const p = scene.dur ? Math.min(1, local / scene.dur) : 0;
 
     drawBackground(ctx, W, H, pal, t);
-    if (scene.img) drawPhoto(ctx, W, H, scene.img, t, p);
-    else drawIcon(ctx, W, H, scene.emoji, t, p, pal);
+    if (scene.img) drawPhoto(ctx, W, H, scene.img, t, p, i);
+    else { drawCharacter(ctx, W, H, pal, t, p, i + 1); drawPropBadge(ctx, W, H, scene.emoji, t, i + 1); }
     drawCaption(ctx, W, H, scene.text, p);
 
     // fade at scene start
@@ -396,5 +500,5 @@ const Engine = (() => {
     return { blob, mime, ext: (mime || '').includes('mp4') ? 'mp4' : 'webm', duration: total };
   }
 
-  return { buildScenes, makeVideo, decodeAudio, loadImages, pickEmoji, pickMime };
+  return { buildScenes, makeVideo, decodeAudio, loadImages, pickEmoji, pickMime, drawFrame, computeTimes };
 })();
