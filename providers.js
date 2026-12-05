@@ -7,6 +7,43 @@ const Providers = (() => {
   const TTS_FALLBACKS = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
   const IMAGE_FALLBACKS = ['gemini-nano-banana-2.1', 'gemini-3.1-flash-image', 'gemini-2.5-flash-image'];
 
+  // أصوات Gemini الجاهزة (الوصف بالعربي عشان يختار بسهولة)
+  const VOICES = [
+    { id: 'Kore', label: 'أنثوي واثق — مناسب للأخبار والشرح' },
+    { id: 'Aoede', label: 'أنثوي ناعم — مناسب للقصص والحكي' },
+    { id: 'Leda', label: 'أنثوي شاب — حيوي وخفيف' },
+    { id: 'Sulafat', label: 'أنثوي دافئ — قريب من المستمع' },
+    { id: 'Zephyr', label: 'أنثوي مشرق — سريع ومبهج' },
+    { id: 'Charon', label: 'رجولي عميق — ثقة وهدوء' },
+    { id: 'Puck', label: 'رجولي حيوي — شبابي ومتحمس' },
+    { id: 'Orus', label: 'رجولي واثق — واضح ومباشر' },
+    { id: 'Fenrir', label: 'رجولي متحمس — فيه طاقة' },
+    { id: 'Enceladus', label: 'رجولي هامس — هادي وغامض' }
+  ];
+
+  const STYLES = [
+    { id: 'story', label: 'حكواتي دافئ', en: 'warm and engaging storyteller, expressive, varied tone and pace, gentle pauses at punctuation, softer for intimate moments and brighter for exciting ones, natural Egyptian Arabic delivery' },
+    { id: 'presenter', label: 'مذيع حيوي', en: 'energetic presenter, upbeat and clear, punchy emphasis on key words, natural Egyptian Arabic delivery' },
+    { id: 'calm', label: 'هادي وواثق', en: 'calm, confident and reassuring, measured pace, low intensity, natural Egyptian Arabic delivery' },
+    { id: 'suspense', label: 'مشوّق', en: 'suspenseful narrator, hushed and deliberate, building tension, long pauses, natural Egyptian Arabic delivery' },
+    { id: 'playful', label: 'مضحك خفيف', en: 'playful and light, smiling voice, quick and bouncy, natural Egyptian Arabic delivery' },
+    { id: 'teacher', label: 'شرح تعليمي', en: 'patient teacher explaining step by step, friendly and clear, slight emphasis on key terms, natural Egyptian Arabic delivery' },
+    { id: 'sad', label: 'حزين', en: 'sad and reflective, slow, subdued, heavy pauses, natural Egyptian Arabic delivery' },
+    { id: 'none', label: 'من غير توجيه (الصوت الطبيعي)', en: '' }
+  ];
+
+  const SPEEDS = [
+    { id: 'slow', label: 'أبطأ', en: 'speaking slightly slower than normal' },
+    { id: 'normal', label: 'عادي', en: '' },
+    { id: 'fast', label: 'أسرع', en: 'speaking slightly faster than normal' }
+  ];
+
+  function styleText(styleId, speedId) {
+    const st = (STYLES.find(x => x.id === styleId) || STYLES[0]).en;
+    const sp = (SPEEDS.find(x => x.id === speedId) || SPEEDS[1]).en;
+    return [st, sp].filter(Boolean).join(', ');
+  }
+
   const discovered = { text: null, tts: null, image: null, names: [], textList: [], at: 0 };
 
   const TYPES = {
@@ -244,6 +281,24 @@ const Providers = (() => {
     return m ? parseInt(m[1], 10) : 24000;
   }
 
+  function findAudioData(j) {
+    const steps = (j && j.steps) || [];
+    for (const st of steps) {
+      const items = (st && st.content) || [];
+      for (const it of items) {
+        if (!it || !it.data) continue;
+        const mime = it.mime_type || it.mimeType || '';
+        const type = String(it.type || '');
+        if (/audio/i.test(mime) || /audio/i.test(type)) {
+          return { data: it.data, mime: mime || 'audio/wav' };
+        }
+      }
+    }
+    const oa = (j && (j.output_audio || j.outputAudio));
+    if (oa && oa.data) return { data: oa.data, mime: oa.mime_type || oa.mimeType || 'audio/wav' };
+    return null;
+  }
+
   function audioBlobFromPart(part) {
     const mime = (part.inlineData.mimeType || '').toLowerCase();
     const bytes = b64ToBytes(part.inlineData.data);
@@ -260,34 +315,85 @@ const Providers = (() => {
     return pcmToWav(bytes, 24000);
   }
 
-  async function genVoice({ text, apiKey, voiceName }) {
+  async function interactionsVoice({ model, text, style, voice, apiKey, snake }) {
+    const content = [{ type: 'text', text }];
+    if (style) content[0].annotations = [{ type: 'speech_metadata', style }];
+    const body = snake
+      ? {
+          model,
+          input: [{ type: 'user_input', content }],
+          response_format: { type: 'audio' },
+          generation_config: { speech_config: [{ voice }] }
+        }
+      : {
+          model,
+          input: [{ type: 'user_input', content }],
+          responseFormat: { type: 'audio' },
+          generationConfig: { speechConfig: [{ voice }] }
+        };
+    const r = await timedFetch(`${BASE}/interactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify(body)
+    }, 60000);
+    if (!r.ok) throw new Error(errText(r.status, await r.text()));
+    const j = await r.json();
+    const found = findAudioData(j);
+    if (!found) throw new Error('مفيش صوت في الرد');
+    return audioBlobFromPart({ inlineData: { mimeType: found.mime, data: found.data } });
+  }
+
+  async function genVoice({ text, apiKey, voiceName, style, speed, onProgress }) {
     if (!apiKey) throw new Error('التوليد الصوتي محتاج مفتاح Google من الإعدادات');
+    const notify = (o) => { try { if (onProgress) onProgress(o); } catch (e) {} };
+    const voice = voiceName || 'Kore';
+    const styleStr = styleText(style, speed);
+
     let models = TTS_FALLBACKS.slice();
     try {
       const d = await discover(apiKey);
       if (d.tts) models.unshift(d.tts);
-    } catch (e) { throw new Error(e.message); }
+    } catch (e) { /* هنكمل بالموديلات المعروفة */ }
+    models = [...new Set(models)].slice(0, 3);
 
-    const body = {
-      contents: [{ parts: [{ text }] }],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceName || 'Charon' } } }
+    const attempts = [];
+    const t0 = Date.now();
+    const DEADLINE = 120000;
+
+    for (const model of models) {
+      for (const snake of [false, true]) {
+        if (Date.now() - t0 > DEADLINE) break;
+        notify({ model, style: styleStr, voice });
+        try {
+          return await interactionsVoice({ model, text, style: styleStr, voice, apiKey, snake });
+        } catch (e) {
+          attempts.push({ model: model + (snake ? ' (snake)' : ''), error: e.message });
+        }
       }
-    };
-    let lastErr;
-    for (const model of [...new Set(models)]) {
+    }
+
+    for (const model of models) {
+      if (Date.now() - t0 > DEADLINE) break;
+      notify({ model, style: '', voice, legacy: true });
       try {
-        const j = await callGemini(model, body, apiKey);
+        const j = await callGemini(model, {
+          contents: [{ parts: [{ text }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } } }
+          }
+        }, apiKey, 60000);
         const part = (j?.candidates?.[0]?.content?.parts || []).find(p => p.inlineData);
         if (!part) throw new Error('مفيش صوت رجع من الموديل');
         return audioBlobFromPart(part);
-      } catch (e) { lastErr = e; }
+      } catch (e) {
+        attempts.push({ model: model + ' (قديم)', error: e.message });
+      }
     }
-    throw lastErr;
+    const err = new Error(attempts.map(a => a.model + ': ' + a.error).join(' | ').slice(0, 300) || 'فشل توليد الصوت');
+    err.attempts = attempts;
+    throw err;
   }
-
-  /* ---------- الصور ---------- */
 
   function imagePartFrom(j) {
     const parts = j?.candidates?.[0]?.content?.parts || [];
@@ -339,9 +445,30 @@ const Providers = (() => {
     throw lastErr || new Error('توليد الصور مش متاح على المفتاح ده');
   }
 
-  function imagePrompt(sceneText, type) {
+  function imagePrompt(sceneText, type, character) {
     const style = (TYPES[type] && TYPES[type].img) || TYPES.free.img;
-    return `${style}، بدون أي كتابة أو حروف أو نصوص داخل الصورة، تفاصيل بسيطة، تكوين عمودي: ${sceneText}`;
+    const who = character && String(character).trim()
+      ? `نفس الشخصية في كل المشاهد (${String(character).trim()})، `
+      : '';
+    return `${style}، ${who}بدون أي كتابة أو حروف أو نصوص داخل الصورة، تفاصيل بسيطة، تكوين عمودي: ${sceneText}`;
+  }
+
+  // وصف ثابت للشخصيات من السكربت عشان الشكل يفضل واحد في كل المشاهد
+  async function characterSheet({ script, type, apiKey }) {
+    if (!apiKey) return '';
+    const t = TYPES[type] || TYPES.free;
+    const prompt = `اقرأ السكربت ده واستخرج وصف بصري ثابت للشخصيات اللي فيه.\n` +
+      `اكتب سطر واحد بس بالعربي، فيه: السن التقريبي، لون البشرة، الشعر، الملابس وألوانها، وأي علامة مميزة.\n` +
+      `من غير أسماء ومن غير أقواس ومن غير شرح. مثال: "ولد في العاشرة، بشرة قمحية، شعر أسود قصير، قميص أزرق وبنطلون بيج".\n\n` +
+      `نوع الفيديو: ${t.label}\nالسكربت:\n${script}`;
+    for (const model of [...new Set([discovered.text, ...TEXT_FALLBACKS].filter(Boolean))].slice(0, 3)) {
+      try {
+        const j = await callGemini(model, { contents: [{ role: 'user', parts: [{ text: prompt }] }] }, apiKey, 25000);
+        const text = textFrom(j);
+        if (text) return text.replace(/\s+/g, ' ').trim().slice(0, 300);
+      } catch (e) { /* نجرب اللي بعده */ }
+    }
+    return '';
   }
 
   /* ---------- فحص المفتاح ---------- */
@@ -366,5 +493,5 @@ const Providers = (() => {
     return out;
   }
 
-  return { TYPES, buildBrief, genScript, genVoice, genImage, imagePrompt, testKey, localScript, discover };
+  return { TYPES, buildBrief, VOICES, STYLES, SPEEDS, styleText, genScript, genVoice, genImage, imagePrompt, characterSheet, testKey, localScript, discover };
 })();
